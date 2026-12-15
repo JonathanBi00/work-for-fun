@@ -28,11 +28,12 @@ REPO = Path(__file__).resolve().parent
 TOOL = "work-for-fun"
 MARKER = f"{TOOL}/hooks/"  # every command we add contains this; nothing else should
 
-# event -> (hook script, timeout in seconds). The stop gate's own check timeout is 300s, so
-# Claude Code's timeout for the hook is a little longer.
-HOOKS = {
-    "Stop": ("stop_gate.py", 330),
-}
+# (event, tool matcher or None, hook script, timeout in seconds). The stop gate's own check
+# timeout is 300s, so Claude Code's timeout for that hook is a little longer.
+HOOKS = [
+    ("Stop", None, "stop_gate.py", 330),
+    ("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit|Bash", "guard.py", 10),
+]
 
 
 def python_command() -> str:
@@ -41,9 +42,11 @@ def python_command() -> str:
     return Path(sys.executable).as_posix()
 
 
-def hook_entry(claude_dir: Path, script: str, timeout: int) -> dict:
+def hook_entry(claude_dir: Path, matcher: str | None, script: str, timeout: int) -> dict:
     path = (claude_dir / TOOL / "hooks" / script).as_posix()
-    return {"hooks": [{"type": "command", "command": f'"{python_command()}" "{path}"', "timeout": timeout}]}
+    entry: dict = {"matcher": matcher} if matcher else {}
+    entry["hooks"] = [{"type": "command", "command": f'"{python_command()}" "{path}"', "timeout": timeout}]
+    return entry
 
 
 def is_ours(group: dict) -> bool:
@@ -69,8 +72,8 @@ def without_ours(settings: dict) -> dict:
 def with_ours(settings: dict, claude_dir: Path) -> dict:
     out = without_ours(settings)
     hooks = dict(out.get("hooks", {}))
-    for event, (script, timeout) in HOOKS.items():
-        hooks[event] = [*hooks.get(event, []), hook_entry(claude_dir, script, timeout)]
+    for event, matcher, script, timeout in HOOKS:
+        hooks[event] = [*hooks.get(event, []), hook_entry(claude_dir, matcher, script, timeout)]
     out["hooks"] = hooks
     return out
 

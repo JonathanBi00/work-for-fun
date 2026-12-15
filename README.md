@@ -11,6 +11,7 @@ is enforced by code rather than asked for in a prompt.
 | Piece | Kind | What it does |
 |---|---|---|
 | [`stop_gate`](hooks/stop_gate.py) | Stop hook | When the agent tries to finish, runs the repo's check (lint, tests) and refuses to stop while it fails |
+| [`guard`](hooks/guard.py) | PreToolUse hook | Refuses edits to generated files and to its own rules, and pushes to `main`/`master` |
 | [`install.py`](install.py) | Installer | Copies the hooks into `~/.claude` and adds them to `settings.json`, without touching anything else there |
 
 ## Install
@@ -42,6 +43,35 @@ The gate does nothing until you opt a repo in, in two steps:
 The command runs from the repo root with the system shell (`cmd` on Windows, `sh` elsewhere),
 so keep it to a plain command such as `task lint`, `npm test` or `make check`. It has 5 minutes
 (`WORK_FOR_FUN_STOP_TIMEOUT` changes that).
+
+### The guard
+
+The guard is on everywhere as soon as it's installed: it only ever refuses things, so a repo
+can't use it to run anything. It refuses:
+
+- **Edits to generated files.** A file counts as generated if one of its first 5 lines says
+  `DO NOT EDIT` or `@generated` (the usual marks generators leave), or if it matches a pattern
+  in the repo's `.claude/generated`:
+
+  ```
+  # one pattern per line, gitignore-style; lines starting with # are ignored
+  # a file with this name anywhere
+  *.lock
+  # everything under a dist folder
+  dist/
+  # from the repo root
+  /docs/api/*
+  ```
+
+- **Edits to the rules themselves:** `.claude/stop-check`, `.claude/generated`, and the
+  installed hooks and trust list in `~/.claude/work-for-fun/`. You change those yourself.
+- **Pushes to `main` or `master`:** `git push origin main`, `HEAD:main`, `:main`, `--all`,
+  `--mirror`, and a plain `git push` while one of them is checked out (it follows `cd` and
+  `git -C`). Push a feature branch and open a pull request instead.
+
+It covers the Edit, Write, MultiEdit and NotebookEdit tools and the `git push` commands it can
+read. It doesn't parse shell edits (`sed -i`, `>`), and it doesn't stop the agent running
+`install.py`; those are known gaps.
 
 ## How a hook works
 
@@ -82,9 +112,22 @@ output, it's stuck, so the stop is let through and the failure reported. Any cha
 output counts as progress and keeps the gate closed.
 
 **Know which way to fail.** If the stop gate itself crashes, it lets the stop through (fail
-open): a broken gate mustn't lock you in. Hooks that guard files or commands should do the
-opposite and refuse when unsure (fail closed). Which way is right depends on what a mistake
-costs.
+open): a broken gate mustn't lock you in. The guard does the opposite and refuses when unsure
+(fail closed): input it can't read, a push hidden in `sh -c` or backticks, a branch it can't
+work out. A wrong refusal costs a retry; a wrong push to `main` can't be taken back. Which way
+is right depends on what a mistake costs.
+
+**Fail closed narrowly.** The guard lets through every tool it doesn't guard before doing
+anything that could fail, so a bug in it blocks edits and pushes, not reading or searching.
+And `git commit -m "then git push"` is plain git, so only commands that hide a push inside
+something else (`sh -c`, `eval`, backticks, `echo "git push"`) count as unsure.
+
+**Rules can only tighten without trust.** The stop gate runs a command named in the repo, so
+the repo must be trusted first. The guard's `.claude/generated` can only add refusals, so any
+repo may have one.
+
+**The governed don't edit the rules.** The agent can't change the stop check, the generated
+list or the trust list. Otherwise "the check fails" has an easy fix: weaken the check.
 
 **Only check when something changed.** A turn that only answered a question has nothing to
 verify, so the gate skips repos with a clean working tree.
@@ -108,7 +151,7 @@ against throwaway git repos, and run the installer against a temporary folder, n
 Built in small slices, each one shipped and used before the next:
 
 1. ~~Stop gate and installer~~
-2. A guard hook that blocks edits to generated files and pushes to `main` (fail closed)
+2. ~~A guard hook that blocks edits to generated files and pushes to `main` (fail closed)~~
 3. A read-only reviewer subagent that ends with PASS or BLOCK
 4. A merge gate: `gh pr merge` only with a review label and green checks
 5. An autonomy switch: how much the agent may do without asking

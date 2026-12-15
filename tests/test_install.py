@@ -41,6 +41,15 @@ class InstallTest(unittest.TestCase):
         self.assertIn("work-for-fun/hooks/stop_gate.py", cmd)
         self.assertNotIn("\\", cmd, "hook commands run in a shell: no backslashes")
 
+    def test_guard_is_registered_for_the_tools_it_guards(self) -> None:
+        run("--claude-dir", str(self.dir))
+        self.assertTrue((self.dir / "work-for-fun" / "hooks" / "guard.py").is_file())
+        [group] = self.read()["hooks"]["PreToolUse"]
+        self.assertEqual(group["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash")
+        [hook] = group["hooks"]
+        self.assertIn("work-for-fun/hooks/guard.py", hook["command"])
+        self.assertNotIn("matcher", self.read()["hooks"]["Stop"][0], "Stop takes no matcher")
+
     def test_keeps_existing_settings_and_hooks(self) -> None:
         self.dir.mkdir()
         mine = {"hooks": [{"type": "command", "command": "echo mine"}]}
